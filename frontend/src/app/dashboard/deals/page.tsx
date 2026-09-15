@@ -1,0 +1,1170 @@
+"use client";
+
+import Link from "next/link";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { Download, Import, PencilLine, Plus, Trash2 } from "lucide-react";
+import { toast } from "sonner";
+
+import {
+  CrmAppliedFiltersBar,
+  CrmBulkSelectionBar,
+  CrmColumnSettings,
+  CrmDataTable,
+  CrmFilterDrawer,
+  CrmListPageHeader,
+  CrmListToolbar,
+  CrmListViewTabs,
+  CrmModalShell,
+  CrmPaginationBar,
+} from "@/components/crm/crm-list-primitives";
+import { SuggestionInputField } from "@/components/crm/crm-form-fields";
+import { useCrmFormSuggestions } from "@/components/crm/use-crm-form-suggestions";
+import { downloadCsvFile, toCsvCell } from "@/components/crm/csv-export";
+import type { ColumnDefinition } from "@/components/crm/types";
+import { useCrmListState } from "@/components/crm/use-crm-list-state";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
+import { ApiError, apiRequest } from "@/lib/api";
+import { loadMe } from "@/lib/me-cache";
+
+type DealStatus = "open" | "won" | "lost";
+type SortDirection = "asc" | "desc";
+type ModalMode = "create" | "edit" | "delete" | "filter" | null;
+type DealSortKey =
+  | "title"
+  | "amount"
+  | "priority"
+  | "stage"
+  | "closedDate"
+  | "type"
+  | "owner"
+  | "referralSource"
+  | "pipeline"
+  | "status";
+type DealColumnKey = DealSortKey | "actions";
+type DealColumnVisibility = Record<DealColumnKey, boolean>;
+
+interface Deal {
+  id: string;
+  title: string;
+  associatedCompany: string | null;
+  status: DealStatus;
+  pipeline: string;
+  stage: string;
+  value: number;
+  dealType: string | null;
+  priority: string | null;
+  referralSource: string | null;
+  ownerLabel: string | null;
+  productTags: string[];
+  expectedCloseDate: string | null;
+  partnerCompanyId: string | null;
+  assignedToUserId: string | null;
+  customerId: string | null;
+  leadId: string | null;
+  notes: string | null;
+  lostReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface ListResponse {
+  items: Deal[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+interface PipelineSettings {
+  defaultDealPipeline: string;
+  dealPipelines: Array<{
+    key: string;
+    label: string;
+    stages: Array<{
+      key: string;
+      label: string;
+    }>;
+  }>;
+}
+
+interface PartnerListResponse {
+  items: Array<{
+    id: string;
+    name: string;
+    status: "active" | "inactive";
+  }>;
+}
+
+interface ContactListResponse {
+  items: Array<{
+    id: string;
+    fullName: string;
+  }>;
+}
+
+interface LeadListResponse {
+  items: Array<{
+    id: string;
+    title: string;
+  }>;
+}
+
+type DealFormState = {
+  title: string;
+  associatedCompany: string;
+  pipeline: string;
+  stage: string;
+  status: DealStatus;
+  value: string;
+  expectedCloseDate: string;
+  partnerCompanyId: string;
+  customerId: string;
+  leadId: string;
+  dealType: string;
+  priority: string;
+  referralSource: string;
+  productTags: string;
+  ownerLabel: string;
+  notes: string;
+};
+
+type DealFilters = {
+  q: string;
+  status: string;
+  pipeline: string;
+  stage: string;
+};
+
+type DealFilterKey = keyof DealFilters;
+
+type DealFilterChip = {
+  key: DealFilterKey;
+  label: string;
+  value: string;
+};
+
+const rowsPerPageOptions = [10, 20, 50, 100] as const;
+const dealColumnStorageKey = "crm-saas-deals-columns";
+const dealStatuses: DealStatus[] = ["open", "won", "lost"];
+
+const emptyFilters: DealFilters = {
+  q: "",
+  status: "",
+  pipeline: "",
+  stage: "",
+};
+
+const emptyDealForm: DealFormState = {
+  title: "",
+  associatedCompany: "",
+  pipeline: "",
+  stage: "",
+  status: "open",
+  value: "0",
+  expectedCloseDate: "",
+  partnerCompanyId: "",
+  customerId: "",
+  leadId: "",
+  dealType: "",
+  priority: "",
+  referralSource: "",
+  productTags: "",
+  ownerLabel: "",
+  notes: "",
+};
+
+const dealColumnLabels: Record<DealSortKey, string> = {
+  title: "Deal Name",
+  amount: "Deal Amount",
+  priority: "Priority",
+  stage: "Deal Stage",
+  closedDate: "Closed Date",
+  type: "Type",
+  owner: "Deal Owner",
+  referralSource: "Referral Source",
+  pipeline: "Pipeline",
+  status: "Status",
+};
+
+const defaultDealColumnVisibility: DealColumnVisibility = {
+  title: true,
+  amount: true,
+  priority: true,
+  stage: true,
+  closedDate: true,
+  type: true,
+  owner: true,
+  referralSource: true,
+  pipeline: true,
+  status: true,
+  actions: true,
+};
+
+const dealColumnOrder: DealColumnKey[] = [
+  "title",
+  "amount",
+  "priority",
+  "stage",
+  "closedDate",
+  "type",
+  "owner",
+  "referralSource",
+  "pipeline",
+  "status",
+  "actions",
+];
+
+const lockedDealColumns: Exclude<DealColumnKey, "actions">[] = ["title"];
+
+function formatDate(value: string | null | undefined) {
+  if (!value) return "-";
+  return new Date(value).toLocaleDateString();
+}
+
+function compareValues(left: string | number, right: string | number, direction: SortDirection) {
+  if (typeof left === "number" && typeof right === "number") {
+    return direction === "asc" ? left - right : right - left;
+  }
+
+  const comparison = String(left).localeCompare(String(right), undefined, {
+    numeric: true,
+    sensitivity: "base",
+  });
+  return direction === "asc" ? comparison : -comparison;
+}
+
+function parseNoteField(notes: string | null | undefined, label: string) {
+  const raw = notes ?? "";
+  const match = raw.match(new RegExp(`^${label}:\\s*(.+)$`, "im"));
+  return match?.[1]?.trim() ?? "";
+}
+
+function parseTags(value: string) {
+  return value.split(",").map((item) => item.trim()).filter(Boolean);
+}
+
+function dealToForm(deal: Deal): DealFormState {
+  return {
+    title: deal.title,
+    associatedCompany: deal.associatedCompany ?? "",
+    pipeline: deal.pipeline,
+    stage: deal.stage,
+    status: deal.status,
+    value: String(deal.value),
+    expectedCloseDate: deal.expectedCloseDate ? new Date(deal.expectedCloseDate).toISOString().slice(0, 10) : "",
+    partnerCompanyId: deal.partnerCompanyId ?? "",
+    customerId: deal.customerId ?? "",
+    leadId: deal.leadId ?? "",
+    dealType: deal.dealType ?? parseNoteField(deal.notes, "Deal Type"),
+    priority: deal.priority ?? parseNoteField(deal.notes, "Priority"),
+    referralSource: deal.referralSource ?? parseNoteField(deal.notes, "Referral Source"),
+    productTags: (deal.productTags ?? []).join(", ") || parseNoteField(deal.notes, "Product Tags"),
+    ownerLabel: deal.ownerLabel ?? parseNoteField(deal.notes, "Deal Owner"),
+    notes: deal.notes ?? "",
+  };
+}
+
+function getFilterChips(filters: DealFilters) {
+  const chips: DealFilterChip[] = [];
+
+  if (filters.q.trim()) chips.push({ key: "q", label: "Search", value: filters.q.trim() });
+  if (filters.status.trim()) chips.push({ key: "status", label: "Status", value: filters.status.trim() });
+  if (filters.pipeline.trim()) chips.push({ key: "pipeline", label: "Pipeline", value: filters.pipeline.trim() });
+  if (filters.stage.trim()) chips.push({ key: "stage", label: "Stage", value: filters.stage.trim() });
+
+  return chips;
+}
+
+function readFiltersFromSearchParams(params: Pick<URLSearchParams, "get">): DealFilters {
+  return {
+    q: params.get("q") ?? "",
+    status: params.get("status") ?? "",
+    pipeline: params.get("pipeline") ?? "",
+    stage: params.get("stage") ?? "",
+  };
+}
+
+function writeFiltersToSearchParams(params: URLSearchParams, filters: DealFilters) {
+  if (filters.q.trim()) params.set("q", filters.q.trim());
+  if (filters.status.trim()) params.set("status", filters.status.trim());
+  if (filters.pipeline.trim()) params.set("pipeline", filters.pipeline.trim());
+  if (filters.stage.trim()) params.set("stage", filters.stage.trim());
+}
+
+function normalizeSortKey(value: string | null): DealSortKey {
+  const allowed: DealSortKey[] = ["title", "amount", "priority", "stage", "closedDate", "type", "owner", "referralSource", "pipeline", "status"];
+  return allowed.includes(value as DealSortKey) ? (value as DealSortKey) : "closedDate";
+}
+
+function buildDealsCsv(items: Deal[]) {
+  return [
+    ["id", "title", "status", "pipeline", "stage", "value", "deal_type", "priority", "referral_source", "owner_label", "expected_close_date", "notes", "created_at", "updated_at"],
+    ...items.map((deal) => [
+      deal.id,
+      deal.title,
+      deal.status,
+      deal.pipeline,
+      deal.stage,
+      String(deal.value),
+      deal.dealType ?? "",
+      deal.priority ?? "",
+      deal.referralSource ?? "",
+      deal.ownerLabel ?? "",
+      deal.expectedCloseDate ?? "",
+      deal.notes ?? "",
+      deal.createdAt,
+      deal.updatedAt,
+    ]),
+  ]
+    .map((row) => row.map((cell) => toCsvCell(cell)).join(","))
+    .join("\n");
+}
+
+export default function DealsPage() {
+  const [deals, setDeals] = useState<Deal[]>([]);
+  const [total, setTotal] = useState(0);
+  const [myUserId, setMyUserId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [modalMode, setModalMode] = useState<ModalMode>(null);
+  const [form, setForm] = useState<DealFormState>(emptyDealForm);
+  const [selectedDeal, setSelectedDeal] = useState<Deal | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pipelineSettings, setPipelineSettings] = useState<PipelineSettings | null>(null);
+  const [partners, setPartners] = useState<PartnerListResponse["items"]>([]);
+  const [contacts, setContacts] = useState<ContactListResponse["items"]>([]);
+  const [leadOptions, setLeadOptions] = useState<LeadListResponse["items"]>([]);
+  const [columnSettingsOpen, setColumnSettingsOpen] = useState(false);
+  const [selectedDealIds, setSelectedDealIds] = useState<string[]>([]);
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  const [bulkStatus, setBulkStatus] = useState("");
+  const [bulkPipeline, setBulkPipeline] = useState("");
+  const [bulkStage, setBulkStage] = useState("");
+  const [bulkUpdating, setBulkUpdating] = useState(false);
+  const { productTags: crmProductTags, associatedCompanies } = useCrmFormSuggestions();
+  const {
+    tab,
+    setTab,
+    filters,
+    setFilters,
+    filterDraft,
+    setFilterDraft,
+    page,
+    setPage,
+    limit,
+    setLimit,
+    sortBy,
+    sortDir,
+    columnVisibility,
+    applyFilterDraft,
+    removeAppliedFilter,
+    toggleColumn,
+    resetColumns,
+    requestSort,
+  } = useCrmListState<DealFilters, DealSortKey, Exclude<DealColumnKey, "actions">>({
+    defaultFilters: emptyFilters,
+    defaultSortBy: "closedDate",
+    defaultSortDir: "desc",
+    defaultLimit: rowsPerPageOptions[0],
+    rowsPerPageOptions,
+    parseFilters: readFiltersFromSearchParams,
+    writeFilters: writeFiltersToSearchParams,
+    normalizeSortBy: normalizeSortKey,
+    columnStorageKey: dealColumnStorageKey,
+    defaultColumnVisibility: defaultDealColumnVisibility,
+    lockedColumns: lockedDealColumns,
+  });
+
+  const activePipeline =
+    pipelineSettings?.dealPipelines.find((pipeline) => pipeline.key === (form.pipeline || pipelineSettings.defaultDealPipeline)) ?? null;
+  const activeFilterChips = useMemo(() => getFilterChips(filters), [filters]);
+
+  const loadReferenceData = useCallback(async () => {
+    try {
+      const [pipelineData, partnerData, contactData, leadData] = await Promise.all([
+        apiRequest<PipelineSettings>("/settings/pipelines"),
+        apiRequest<PartnerListResponse>("/partners"),
+        apiRequest<ContactListResponse>("/customers?limit=100&offset=0"),
+        apiRequest<LeadListResponse>("/leads?limit=100&offset=0"),
+      ]);
+
+      setPipelineSettings(pipelineData);
+      setPartners(partnerData.items.filter((item) => item.status === "active"));
+      setContacts(contactData.items);
+      setLeadOptions(leadData.items);
+
+      const defaultPipeline =
+        pipelineData.dealPipelines.find((pipeline) => pipeline.key === pipelineData.defaultDealPipeline) ??
+        pipelineData.dealPipelines[0];
+
+      setForm((current) => ({
+        ...current,
+        pipeline: current.pipeline || defaultPipeline?.key || "",
+        stage: current.stage || defaultPipeline?.stages[0]?.key || "",
+      }));
+    } catch (requestError) {
+      setError(requestError instanceof ApiError ? requestError.message : "Unable to load deal settings");
+    }
+  }, []);
+
+  const loadDeals = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    const params = new URLSearchParams();
+    if (filters.q.trim()) params.set("q", filters.q.trim());
+    if (filters.status.trim()) params.set("status", filters.status.trim());
+    if (filters.pipeline.trim()) params.set("pipeline", filters.pipeline.trim());
+    if (filters.stage.trim()) params.set("stage", filters.stage.trim());
+    if (tab === "mine" && myUserId) params.set("assignedToUserId", myUserId);
+    params.set("limit", String(limit));
+    params.set("offset", String((page - 1) * limit));
+
+    try {
+      const response = await apiRequest<ListResponse>(`/deals?${params.toString()}`);
+      setDeals(response.items);
+      setTotal(response.total);
+      setSelectedDealIds((current) => current.filter((id) => response.items.some((deal) => deal.id === id)));
+    } catch (requestError) {
+      setError(requestError instanceof ApiError ? requestError.message : "Unable to load deals");
+    } finally {
+      setLoading(false);
+    }
+  }, [filters, limit, myUserId, page, tab]);
+
+  useEffect(() => {
+    void loadReferenceData();
+  }, [loadReferenceData]);
+
+  useEffect(() => {
+    void loadMe()
+      .then((me) => setMyUserId(me.user.id))
+      .catch(() => setMyUserId(null));
+  }, []);
+
+  useEffect(() => {
+    if (tab === "documents") {
+      setTab("all");
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (tab === "mine" && !myUserId) {
+        setDeals([]);
+        setTotal(0);
+        setSelectedDealIds([]);
+        setLoading(false);
+        return;
+      }
+
+      void loadDeals();
+    }, 180);
+
+    return () => window.clearTimeout(timer);
+  }, [loadDeals, myUserId, setTab, tab]);
+
+  const sortedDeals = useMemo(() => {
+    const getSortValue = (deal: Deal) => {
+      switch (sortBy) {
+        case "title":
+          return deal.title;
+        case "amount":
+          return deal.value;
+        case "priority":
+          return deal.priority ?? parseNoteField(deal.notes, "Priority");
+        case "stage":
+          return deal.stage;
+        case "closedDate":
+          return deal.expectedCloseDate ? new Date(deal.expectedCloseDate).getTime() : 0;
+        case "type":
+          return deal.dealType ?? parseNoteField(deal.notes, "Deal Type");
+        case "owner":
+          return deal.ownerLabel ?? parseNoteField(deal.notes, "Deal Owner") ?? deal.assignedToUserId ?? "";
+        case "referralSource":
+          return deal.referralSource ?? parseNoteField(deal.notes, "Referral Source");
+        case "pipeline":
+          return deal.pipeline;
+        case "status":
+          return deal.status;
+        default:
+          return "";
+      }
+    };
+
+    const next = [...deals];
+    next.sort((left, right) => compareValues(getSortValue(left), getSortValue(right), sortDir));
+    return next;
+  }, [deals, sortBy, sortDir]);
+
+  const paginatedDeals = sortedDeals;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+
+  const closeModal = () => {
+    setModalMode(null);
+    setSelectedDeal(null);
+  };
+
+  const openCreateModal = () => {
+    const defaultPipeline =
+      pipelineSettings?.dealPipelines.find((pipeline) => pipeline.key === pipelineSettings.defaultDealPipeline) ??
+      pipelineSettings?.dealPipelines[0];
+
+    setForm({
+      ...emptyDealForm,
+      pipeline: defaultPipeline?.key ?? "",
+      stage: defaultPipeline?.stages[0]?.key ?? "",
+    });
+    setSelectedDeal(null);
+    setModalMode("create");
+  };
+
+  const openEditModal = (deal: Deal) => {
+    setSelectedDeal(deal);
+    setForm(dealToForm(deal));
+    setModalMode("edit");
+  };
+
+  const openDeleteModal = (deal: Deal) => {
+    setSelectedDeal(deal);
+    setModalMode("delete");
+  };
+
+  const handleSort = (key: DealSortKey) => {
+    requestSort(key, key === "amount" || key === "closedDate" ? "desc" : "asc");
+  };
+
+  const applyFilters = () => {
+    applyFilterDraft();
+    setModalMode(null);
+  };
+
+  const clearDealFilterDraft = () => {
+    setFilterDraft(emptyFilters);
+  };
+
+  const clearAllFilters = () => {
+    setFilters(emptyFilters);
+    setFilterDraft(emptyFilters);
+  };
+
+  const toggleDealSelection = (dealId: string, checked: boolean) => {
+    setSelectedDealIds((current) => (checked ? [...new Set([...current, dealId])] : current.filter((id) => id !== dealId)));
+  };
+
+  const toggleSelectAllVisible = (checked: boolean) => {
+    setSelectedDealIds(checked ? paginatedDeals.map((deal) => deal.id) : []);
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSubmitting(true);
+    setError(null);
+
+    const payload = {
+      title: form.title.trim(),
+      associatedCompany: form.associatedCompany.trim() || undefined,
+      pipeline: form.pipeline,
+      stage: form.stage,
+      status: form.status,
+      value: Number(form.value) || 0,
+      dealType: form.dealType.trim() || undefined,
+      priority: form.priority.trim() || undefined,
+      referralSource: form.referralSource.trim() || undefined,
+      ownerLabel: form.ownerLabel.trim() || undefined,
+      productTags: parseTags(form.productTags),
+      expectedCloseDate: form.expectedCloseDate ? new Date(`${form.expectedCloseDate}T00:00:00.000Z`).toISOString() : undefined,
+      partnerCompanyId: form.partnerCompanyId || undefined,
+      customerId: form.customerId || undefined,
+      leadId: form.leadId || undefined,
+      notes: form.notes.trim() || undefined,
+    };
+
+    try {
+      if (modalMode === "edit" && selectedDeal) {
+        await apiRequest(`/deals/${selectedDeal.id}`, {
+          method: "PATCH",
+          body: JSON.stringify(payload),
+        });
+        toast.success("Deal updated");
+      } else {
+        await apiRequest("/deals", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+        toast.success("Deal created");
+      }
+
+      closeModal();
+      await loadDeals();
+    } catch (requestError) {
+      const message = requestError instanceof ApiError ? requestError.message : "Unable to save deal";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!selectedDeal) return;
+
+    setDeletingId(selectedDeal.id);
+    setError(null);
+
+    try {
+      await apiRequest(`/deals/${selectedDeal.id}`, {
+        method: "DELETE",
+      });
+      toast.success("Deal deleted");
+      closeModal();
+      await loadDeals();
+    } catch (requestError) {
+      const message = requestError instanceof ApiError ? requestError.message : "Unable to delete deal";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleBulkUpdate = async () => {
+    if (selectedDealIds.length === 0 || (!bulkStatus && !bulkPipeline && !bulkStage)) return;
+
+    setBulkUpdating(true);
+    setError(null);
+    try {
+      await apiRequest("/deals/bulk-update", {
+        method: "POST",
+        body: JSON.stringify({
+          dealIds: selectedDealIds,
+          ...(bulkStatus ? { status: bulkStatus } : {}),
+          ...(bulkPipeline ? { pipeline: bulkPipeline } : {}),
+          ...(bulkStage ? { stage: bulkStage } : {}),
+        }),
+      });
+      toast.success("Deal bulk update complete");
+      setSelectedDealIds([]);
+      setBulkStatus("");
+      setBulkPipeline("");
+      setBulkStage("");
+      await loadDeals();
+    } catch (requestError) {
+      const message = requestError instanceof ApiError ? requestError.message : "Unable to bulk update deals";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setBulkUpdating(false);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    const ids = [...selectedDealIds];
+    if (ids.length === 0) return;
+
+    setDeletingId("bulk");
+    setError(null);
+    try {
+      await Promise.all(ids.map((id) => apiRequest(`/deals/${id}`, { method: "DELETE" })));
+      toast.success(`${ids.length} deal${ids.length === 1 ? "" : "s"} deleted`);
+      setSelectedDealIds([]);
+      setBulkDeleteOpen(false);
+      await loadDeals();
+    } catch (requestError) {
+      const message = requestError instanceof ApiError ? requestError.message : "Unable to delete selected deals";
+      setError(message);
+      toast.error(message);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const dealColumns: Array<ColumnDefinition<Deal, Exclude<DealColumnKey, "actions">, DealSortKey>> = [
+    {
+      key: "title",
+      label: dealColumnLabels.title,
+      sortable: true,
+      sortKey: "title",
+      widthClassName: "min-w-[170px]",
+      renderCell: (deal) => (
+        <Link href={`/dashboard/deals/${deal.id}`} className="block max-w-[190px] truncate font-medium text-slate-900 hover:text-sky-700 hover:underline">
+          {deal.title}
+        </Link>
+      ),
+    },
+    { key: "amount", label: dealColumnLabels.amount, sortable: true, sortKey: "amount", widthClassName: "min-w-[110px]", renderCell: (deal) => <span className="text-slate-600">{deal.value}</span> },
+    {
+      key: "priority",
+      label: dealColumnLabels.priority,
+      sortable: true,
+      sortKey: "priority",
+      widthClassName: "min-w-[100px]",
+      renderCell: (deal) => <span className="block max-w-[110px] truncate text-slate-600">{deal.priority || parseNoteField(deal.notes, "Priority") || "-"}</span>,
+    },
+    { key: "stage", label: dealColumnLabels.stage, sortable: true, sortKey: "stage", widthClassName: "min-w-[120px]", renderCell: (deal) => <span className="block max-w-[130px] truncate text-slate-600">{deal.stage}</span> },
+    {
+      key: "closedDate",
+      label: dealColumnLabels.closedDate,
+      sortable: true,
+      sortKey: "closedDate",
+      widthClassName: "min-w-[120px]",
+      renderCell: (deal) => <span className="text-slate-600">{formatDate(deal.expectedCloseDate)}</span>,
+    },
+    {
+      key: "type",
+      label: dealColumnLabels.type,
+      sortable: true,
+      sortKey: "type",
+      widthClassName: "min-w-[120px]",
+      renderCell: (deal) => <span className="block max-w-[130px] truncate text-slate-600">{deal.dealType || parseNoteField(deal.notes, "Deal Type") || "-"}</span>,
+    },
+    {
+      key: "owner",
+      label: dealColumnLabels.owner,
+      sortable: true,
+      sortKey: "owner",
+      widthClassName: "min-w-[130px]",
+      renderCell: (deal) => <span className="block max-w-[140px] truncate text-slate-600">{deal.ownerLabel || parseNoteField(deal.notes, "Deal Owner") || "-"}</span>,
+    },
+    {
+      key: "referralSource",
+      label: dealColumnLabels.referralSource,
+      sortable: true,
+      sortKey: "referralSource",
+      widthClassName: "min-w-[120px]",
+      renderCell: (deal) => <span className="block max-w-[130px] truncate text-slate-600">{deal.referralSource || parseNoteField(deal.notes, "Referral Source") || "-"}</span>,
+    },
+    { key: "pipeline", label: dealColumnLabels.pipeline, sortable: true, sortKey: "pipeline", widthClassName: "min-w-[120px]", renderCell: (deal) => <span className="block max-w-[130px] truncate text-slate-600">{deal.pipeline}</span> },
+    {
+      key: "status",
+      label: dealColumnLabels.status,
+      sortable: true,
+      sortKey: "status",
+      renderCell: (deal) => (
+        <Badge variant={deal.status === "lost" ? "destructive" : deal.status === "won" ? "default" : "outline"} className="capitalize">
+          {deal.status}
+        </Badge>
+      ),
+    },
+  ];
+
+  const loadAllDealsForExport = useCallback(async () => {
+    const items: Deal[] = [];
+    let nextOffset = 0;
+
+    while (true) {
+      const params = new URLSearchParams();
+      params.set("limit", "100");
+      params.set("offset", String(nextOffset));
+      if (filters.q.trim()) params.set("q", filters.q.trim());
+      if (filters.status.trim()) params.set("status", filters.status.trim());
+      if (filters.pipeline.trim()) params.set("pipeline", filters.pipeline.trim());
+      if (filters.stage.trim()) params.set("stage", filters.stage.trim());
+      if (tab === "mine" && myUserId) params.set("assignedToUserId", myUserId);
+
+      const response = await apiRequest<ListResponse>(`/deals?${params.toString()}`, { skipCache: true });
+      items.push(...response.items);
+      nextOffset += response.items.length;
+      if (response.items.length === 0 || nextOffset >= response.total) break;
+    }
+
+    return items;
+  }, [filters, myUserId, tab]);
+
+  const handleExport = async () => {
+    try {
+      const csv = buildDealsCsv(await loadAllDealsForExport());
+      downloadCsvFile(csv, "deals.csv");
+      toast.success("Deals exported");
+    } catch (requestError) {
+      const message = requestError instanceof ApiError ? requestError.message : "Unable to export data";
+      setError(message);
+      toast.error(message);
+    }
+  };
+
+  return (
+    <div className="grid gap-5">
+      {error ? (
+        <Alert variant="destructive">
+          <AlertTitle>Request failed</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      <CrmListPageHeader
+        title="Deals"
+        actions={
+          <>
+            <Button type="button" variant="outline" size="sm" onClick={() => void handleExport()}>
+              <Download className="size-4" /> Export
+            </Button>
+            <Button type="button" variant="secondary" size="sm" disabled title="Deal import is not available yet">
+              <Import className="size-4" /> Import
+            </Button>
+            <Button type="button" size="sm" onClick={openCreateModal}>
+              <Plus className="size-4" /> Create
+            </Button>
+          </>
+        }
+      />
+
+      <section className="overflow-hidden rounded-[1.75rem] border border-border/70 bg-white shadow-[0_24px_60px_-40px_rgba(15,23,42,0.35)]">
+        <div className="px-4 pt-3">
+          <CrmListViewTabs
+            value={tab}
+            onValueChange={setTab}
+            labels={{ all: "All Deals", mine: "My Deals", documents: "Documents" }}
+          />
+        </div>
+
+        <CrmListToolbar
+          searchValue={filters.q}
+          searchPlaceholder="Search by deal name"
+          onSearchChange={(value) => {
+            setPage(1);
+            setFilters((current) => ({ ...current, q: value }));
+            setFilterDraft((current) => ({ ...current, q: value }));
+          }}
+          onOpenFilters={() => setModalMode("filter")}
+          filterCount={activeFilterChips.length}
+          onOpenColumns={() => setColumnSettingsOpen(true)}
+          onRefresh={() => {
+            void loadDeals();
+          }}
+          extraContent={
+            <>
+              <NativeSelect value={bulkStatus} onChange={(event) => setBulkStatus(event.target.value)} className="h-10 w-40 rounded-xl px-3 text-sm">
+                <option value="">Keep status</option>
+                {dealStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
+              </NativeSelect>
+              <NativeSelect
+                value={bulkPipeline}
+                onChange={(event) => {
+                  setBulkPipeline(event.target.value);
+                  setBulkStage("");
+                }}
+                className="h-10 w-44 rounded-xl px-3 text-sm"
+              >
+                <option value="">Keep pipeline</option>
+                {(pipelineSettings?.dealPipelines ?? []).map((pipeline) => <option key={pipeline.key} value={pipeline.key}>{pipeline.label}</option>)}
+              </NativeSelect>
+              <NativeSelect value={bulkStage} onChange={(event) => setBulkStage(event.target.value)} className="h-10 w-44 rounded-xl px-3 text-sm">
+                <option value="">Keep stage</option>
+                {((pipelineSettings?.dealPipelines.find((item) => item.key === bulkPipeline)?.stages) ?? pipelineSettings?.dealPipelines[0]?.stages ?? []).map((stage) => (
+                  <option key={stage.key} value={stage.key}>{stage.label}</option>
+                ))}
+              </NativeSelect>
+              <Button type="button" disabled={bulkUpdating || selectedDealIds.length === 0 || (!bulkStatus && !bulkPipeline && !bulkStage)} onClick={() => void handleBulkUpdate()}>
+                {bulkUpdating ? "Updating..." : "Apply bulk update"}
+              </Button>
+            </>
+          }
+          selectionBar={
+            <CrmBulkSelectionBar
+              selectedCount={selectedDealIds.length}
+              allVisibleSelected={paginatedDeals.length > 0 && paginatedDeals.every((deal) => selectedDealIds.includes(deal.id))}
+              onToggleAllVisible={toggleSelectAllVisible}
+              onClose={() => setSelectedDealIds([])}
+              onDelete={() => setBulkDeleteOpen(true)}
+              deleteDisabled={deletingId === "bulk"}
+            />
+          }
+        />
+
+        <CrmAppliedFiltersBar chips={activeFilterChips} onRemove={removeAppliedFilter} onClear={clearAllFilters} />
+
+        <CrmDataTable
+          columns={dealColumns}
+          rows={paginatedDeals}
+          rowKey={(deal) => deal.id}
+          loading={loading}
+          emptyLabel="No deals found."
+          columnVisibility={columnVisibility}
+          selectable
+          selectedRowIds={selectedDealIds}
+          onToggleRow={toggleDealSelection}
+          onToggleAllVisible={toggleSelectAllVisible}
+          sortBy={sortBy}
+          sortDir={sortDir}
+          onSort={handleSort}
+          actionColumn={{
+            header: "Actions",
+            renderCell: (deal) => (
+              <div className="flex items-center gap-2">
+                <Button type="button" variant="ghost" size="icon" className="size-8 rounded-lg" onClick={() => openEditModal(deal)}>
+                  <PencilLine className="size-4" />
+                </Button>
+                <Button type="button" variant="ghost" size="icon" className="size-8 rounded-lg text-rose-600 hover:text-rose-700" onClick={() => openDeleteModal(deal)}>
+                  <Trash2 className="size-4" />
+                </Button>
+              </div>
+            ),
+          }}
+        />
+
+        <CrmPaginationBar
+          limit={limit}
+          onLimitChange={(value) => {
+            setLimit(value);
+            setPage(1);
+          }}
+          rowsPerPageOptions={rowsPerPageOptions}
+          total={total}
+          page={page}
+          totalPages={totalPages}
+          onPrev={() => setPage((current) => Math.max(1, current - 1))}
+          onNext={() => setPage((current) => Math.min(totalPages, current + 1))}
+        />
+      </section>
+
+      {(modalMode === "create" || modalMode === "edit") ? (
+        <CrmModalShell
+          open
+          title={modalMode === "edit" ? "Edit Deal" : "Create New Deal"}
+          description={modalMode === "edit" ? "Update any deal detail and save it back to the database." : "Create a new deal with the same structured layout as the reference UI."}
+          onClose={closeModal}
+          headerActions={
+            <Button type="submit" form="deal-form" size="xs" disabled={submitting}>
+              {submitting ? "Saving..." : "Save"}
+            </Button>
+          }
+        >
+          <form id="deal-form" onSubmit={handleSubmit} className="grid gap-5">
+            <div className="grid gap-4 rounded-2xl border border-border/60 bg-white p-4">
+              <div className="text-sm font-semibold text-slate-900">Basic Information</div>
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field>
+                  <FieldLabel>Deal Name</FieldLabel>
+                  <Input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} className="h-10 text-sm" placeholder="eg: lifetime opportunity deal" required />
+                </Field>
+                <Field>
+                  <FieldLabel>Select Pipeline</FieldLabel>
+                  <NativeSelect
+                    value={form.pipeline}
+                    onChange={(event) => {
+                      const nextPipeline = event.target.value;
+                      const next = pipelineSettings?.dealPipelines.find((pipeline) => pipeline.key === nextPipeline);
+                      setForm((current) => ({
+                        ...current,
+                        pipeline: nextPipeline,
+                        stage: next?.stages[0]?.key ?? "",
+                      }));
+                    }}
+                    className="h-10 rounded-xl px-3 text-sm"
+                  >
+                    <option value="">Select pipeline</option>
+                    {(pipelineSettings?.dealPipelines ?? []).map((pipeline) => (
+                      <option key={pipeline.key} value={pipeline.key}>
+                        {pipeline.label}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <SuggestionInputField label="Associated Company" value={form.associatedCompany} suggestions={associatedCompanies} onChange={(value) => setForm((current) => ({ ...current, associatedCompany: value }))} placeholder="Start typing a company" />
+              </div>
+            </div>
+
+            <div className="grid gap-4 rounded-2xl border border-border/60 bg-slate-50/70 p-4">
+              <div className="text-sm font-semibold text-slate-900">Dependent Properties</div>
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field>
+                  <FieldLabel>Deal Owner</FieldLabel>
+                  <NativeSelect value={form.partnerCompanyId} onChange={(event) => setForm((current) => ({ ...current, partnerCompanyId: event.target.value }))} className="h-10 rounded-xl px-3 text-sm">
+                    <option value="">Search for partners</option>
+                    {partners.map((partner) => (
+                      <option key={partner.id} value={partner.id}>
+                        {partner.name}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <Field>
+                  <FieldLabel>Deal Type</FieldLabel>
+                  <Input value={form.dealType} onChange={(event) => setForm((current) => ({ ...current, dealType: event.target.value }))} className="h-10 text-sm" placeholder="Select deal type" />
+                </Field>
+                <Field>
+                  <FieldLabel>Amount</FieldLabel>
+                  <Input value={form.value} onChange={(event) => setForm((current) => ({ ...current, value: event.target.value }))} className="h-10 text-sm" type="number" min={0} placeholder="eg: 2000" />
+                </Field>
+                <Field>
+                  <FieldLabel>Closed Date</FieldLabel>
+                  <Input value={form.expectedCloseDate} onChange={(event) => setForm((current) => ({ ...current, expectedCloseDate: event.target.value }))} className="h-10 text-sm" type="date" />
+                </Field>
+                <Field>
+                  <FieldLabel>Referral Source</FieldLabel>
+                  <Input value={form.referralSource} onChange={(event) => setForm((current) => ({ ...current, referralSource: event.target.value }))} className="h-10 text-sm" placeholder="Select referral source" />
+                </Field>
+                <Field>
+                  <FieldLabel>Deal Stage</FieldLabel>
+                  <NativeSelect value={form.stage} onChange={(event) => setForm((current) => ({ ...current, stage: event.target.value }))} className="h-10 rounded-xl px-3 text-sm">
+                    <option value="">Select deal stage</option>
+                    {(activePipeline?.stages ?? []).map((stage) => (
+                      <option key={stage.key} value={stage.key}>
+                        {stage.label}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <Field className="md:col-span-2">
+                  <FieldLabel>Priority</FieldLabel>
+                  <Input value={form.priority} onChange={(event) => setForm((current) => ({ ...current, priority: event.target.value }))} className="h-10 text-sm" placeholder="Select priority" />
+                </Field>
+                <Field className="md:col-span-2">
+                  <FieldLabel>Product Tags</FieldLabel>
+                  <Input value={form.productTags} list="deal-product-tags" onChange={(event) => setForm((current) => ({ ...current, productTags: event.target.value }))} className="h-10 text-sm" placeholder="Select or type to create tags..." />
+                  <datalist id="deal-product-tags">
+                    {crmProductTags.map((tag) => (
+                      <option key={tag} value={tag} />
+                    ))}
+                  </datalist>
+                </Field>
+              </div>
+            </div>
+
+            <div className="grid gap-4 rounded-2xl border border-border/60 bg-white p-4">
+              <div className="text-sm font-semibold text-slate-900">Associate deal with</div>
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field>
+                  <FieldLabel>Contact</FieldLabel>
+                  <NativeSelect value={form.customerId} onChange={(event) => setForm((current) => ({ ...current, customerId: event.target.value }))} className="h-10 rounded-xl px-3 text-sm">
+                    <option value="">Search and select contact</option>
+                    {contacts.map((contact) => (
+                      <option key={contact.id} value={contact.id}>
+                        {contact.fullName}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <Field>
+                  <FieldLabel>Lead</FieldLabel>
+                  <NativeSelect value={form.leadId} onChange={(event) => setForm((current) => ({ ...current, leadId: event.target.value }))} className="h-10 rounded-xl px-3 text-sm">
+                    <option value="">Select lead</option>
+                    {leadOptions.map((lead) => (
+                      <option key={lead.id} value={lead.id}>
+                        {lead.title}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <Field>
+                  <FieldLabel>Status</FieldLabel>
+                  <NativeSelect value={form.status} onChange={(event) => setForm((current) => ({ ...current, status: event.target.value as DealStatus }))} className="h-10 rounded-xl px-3 text-sm">
+                    {dealStatuses.map((status) => (
+                      <option key={status} value={status}>
+                        {status}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                </Field>
+                <Field>
+                  <FieldLabel>Owner Label</FieldLabel>
+                  <Input value={form.ownerLabel} onChange={(event) => setForm((current) => ({ ...current, ownerLabel: event.target.value }))} className="h-10 text-sm" placeholder="Name shown in the table" />
+                </Field>
+                <Field className="md:col-span-2">
+                  <FieldLabel>Notes</FieldLabel>
+                  <Textarea value={form.notes} onChange={(event) => setForm((current) => ({ ...current, notes: event.target.value }))} className="min-h-28 text-sm" placeholder="Add supporting notes for this deal" />
+                </Field>
+              </div>
+            </div>
+          </form>
+        </CrmModalShell>
+      ) : null}
+
+      {modalMode === "delete" && selectedDeal ? (
+        <CrmModalShell open title="Delete Deal" description={`Remove ${selectedDeal.title} from the workspace.`} onClose={closeModal} maxWidthClassName="max-w-xl">
+          <div className="grid gap-3">
+            <p className="text-sm text-muted-foreground">This action cannot be undone.</p>
+            <div className="flex gap-2">
+              <Button type="button" variant="destructive" onClick={() => void handleDelete()} disabled={deletingId === selectedDeal.id}>
+                {deletingId === selectedDeal.id ? "Deleting..." : "Delete"}
+              </Button>
+              <Button type="button" variant="outline" className="hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700" onClick={closeModal}>
+                Cancel
+              </Button>
+            </div>
+          </div>
+        </CrmModalShell>
+      ) : null}
+
+      <CrmModalShell open={bulkDeleteOpen} title="Delete Selected Deals" description={`${selectedDealIds.length} deal${selectedDealIds.length === 1 ? "" : "s"} selected.`} onClose={() => setBulkDeleteOpen(false)} maxWidthClassName="max-w-xl">
+        <div className="grid gap-4">
+          <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">Selected deals will be removed from the workspace.</div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" className="hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700" onClick={() => setBulkDeleteOpen(false)} disabled={deletingId === "bulk"}>Close</Button>
+            <Button type="button" onClick={() => void handleBulkDelete()} disabled={deletingId === "bulk"}>
+              {deletingId === "bulk" ? "Working..." : "Delete"}
+            </Button>
+          </div>
+        </div>
+      </CrmModalShell>
+
+      <CrmFilterDrawer
+        open={modalMode === "filter"}
+        title="Filter"
+        description="Shape the deal table with focused filters."
+        onClose={closeModal}
+        onClear={clearDealFilterDraft}
+        onApply={applyFilters}
+      >
+        <div className="grid gap-4">
+          <div className="grid gap-4 rounded-[1.35rem] border border-border/60 bg-slate-50/70 p-4">
+            <div className="text-sm font-semibold text-slate-900">Search</div>
+              <Field>
+                <FieldLabel>Search term</FieldLabel>
+                <Input value={filterDraft.q} onChange={(event) => setFilterDraft((current) => ({ ...current, q: event.target.value }))} className="h-10 text-sm" placeholder="Deal name" />
+              </Field>
+            </div>
+
+          <div className="grid gap-4 rounded-[1.35rem] border border-border/60 bg-white p-4">
+            <div className="text-sm font-semibold text-slate-900">Deal details</div>
+            <Field>
+              <FieldLabel>Status</FieldLabel>
+              <NativeSelect value={filterDraft.status} onChange={(event) => setFilterDraft((current) => ({ ...current, status: event.target.value }))} className="h-10 rounded-xl px-3 text-sm">
+                <option value="">All statuses</option>
+                {dealStatuses.map((status) => (
+                  <option key={status} value={status}>
+                    {status}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+            <Field>
+              <FieldLabel>Pipeline</FieldLabel>
+              <NativeSelect value={filterDraft.pipeline} onChange={(event) => setFilterDraft((current) => ({ ...current, pipeline: event.target.value }))} className="h-10 rounded-xl px-3 text-sm">
+                <option value="">All pipelines</option>
+                {(pipelineSettings?.dealPipelines ?? []).map((pipeline) => (
+                  <option key={pipeline.key} value={pipeline.key}>
+                    {pipeline.label}
+                  </option>
+                ))}
+              </NativeSelect>
+            </Field>
+            <Field>
+              <FieldLabel>Deal Stage</FieldLabel>
+              <Input value={filterDraft.stage} onChange={(event) => setFilterDraft((current) => ({ ...current, stage: event.target.value }))} className="h-10 text-sm" placeholder="Filter by stage" />
+            </Field>
+          </div>
+        </div>
+      </CrmFilterDrawer>
+
+      <CrmColumnSettings
+        open={columnSettingsOpen}
+        description="Choose which deal columns stay visible in the table."
+        columns={dealColumnOrder
+          .filter((key) => key !== "actions")
+          .map((key) => ({ key: key as Exclude<DealColumnKey, "actions">, label: dealColumnLabels[key as DealSortKey] }))}
+        columnVisibility={columnVisibility}
+        lockedColumns={lockedDealColumns}
+        onToggleColumn={toggleColumn}
+        onReset={resetColumns}
+        onClose={() => setColumnSettingsOpen(false)}
+      />
+    </div>
+  );
+}
