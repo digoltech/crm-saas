@@ -1,0 +1,53 @@
+%% 11. Email, campaign and sequence delivery with tracking
+%% Source: project-documentation/01-system-flow.md
+
+flowchart LR
+    subgraph sources["What sends"]
+        CAMP["Campaign<br/>POST /campaigns/:id/launch"]
+        SEQ["Sequence<br/>steps with wait intervals"]
+        OUT["Outreach agent<br/>POST /outreach/run-now"]
+        AUTO["Automation<br/>email.send action"]
+    end
+
+    subgraph prep["Prepare"]
+        AUD["Audience<br/>campaign_customers ·<br/>sequence_enrollments ·<br/>outreach_lists"]
+        IDENT["Sender identity<br/>email_accounts /<br/>connected_email_accounts"]
+        REND["template-renderer<br/>merge fields"]
+    end
+
+    CAMP --> AUD
+    SEQ --> AUD
+    OUT --> AUD
+    AUTO --> REND
+    AUD --> REND
+    IDENT --> REND
+
+    REND --> Q[("email_messages<br/>queued → sending → sent<br/>→ delivered / failed")]
+
+    Q --> WORK["worker:<br/>processQueuedEmailMessages<br/>processEmailCampaignQueue<br/>processDueSequenceRuns"]
+
+    WORK --> PROV{"provider"}
+    PROV -->|"Gmail OAuth"| G["Gmail API"]
+    PROV -->|"Resend"| R["Resend"]
+    PROV -->|"SMTP"| S["SMTP server"]
+
+    G --> INBOX["Recipient inbox"]
+    R --> INBOX
+    S --> INBOX
+
+    INBOX -->|"image load"| OPEN["GET /public/email/open/:token"]
+    INBOX -->|"link click"| CLICK["GET /public/email/click/:token<br/>→ redirect"]
+    INBOX -->|"reply"| REPLY["POST /public/email/reply-webhook"]
+    R -->|"delivery events"| RWH["POST /public/email/resend/webhook"]
+
+    OPEN --> EV[("email_tracking_events<br/>sent · delivered · opened<br/>clicked · replied · failed")]
+    CLICK --> EV
+    REPLY --> EV
+    RWH --> EV
+
+    EV --> DAILY["email_analytics_daily"]
+    EV --> SCORING["lead scoring events<br/>opened +4 · clicked +8 · replied +20"]
+    EV --> DELIV["campaign_deliveries<br/>+ delivery log"]
+    REPLY --> LEADC["create or update lead<br/>see §7"]
+
+    DAILY --> REPORTS["Campaign analytics ·<br/>sequence analytics ·<br/>outreach dashboard"]

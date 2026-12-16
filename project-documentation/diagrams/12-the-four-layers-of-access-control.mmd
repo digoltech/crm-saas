@@ -1,0 +1,32 @@
+%% The four layers of access control
+%% Source: project-documentation/03-roles-and-permissions.md
+
+flowchart TD
+    REQ["Authenticated request"] --> L1
+
+    L1{"Layer 1 — Identity<br/>requireAuth"}
+    L1 -->|"no valid token<br/>or session revoked"| D1["401"]
+    L1 -->|ok| SA["isSuperAdmin resolved<br/>from super_admins table"]
+
+    SA --> SAGATE{"Is this a<br/>super-admin route?"}
+    SAGATE -->|"yes and not super admin"| D2["403"]
+    SAGATE -->|"yes and super admin"| ALLOW["allowed"]
+    SAGATE -->|no| L2
+
+    L2{"Layer 2 — Tenant<br/>requireTenant"}
+    L2 -->|"no active membership<br/>in x-company-id"| D3["403 + isolation<br/>violation logged"]
+    L2 -->|"branch not in company"| D3
+    L2 -->|ok| CTX["tenant context:<br/>companyId · role · storeId<br/>customRoleId · customRoleModules"]
+
+    CTX --> L3
+    L3{"Layer 3 — Module<br/>requireModuleAccess"}
+    L3 -->|"role is owner or admin"| L4
+    L3 -->|"role is member<br/>AND no custom role assigned"| L4
+    L3 -->|"custom role includes<br/>this module key"| L4
+    L3 -->|"custom role excludes it"| D4["403 — module not allowed"]
+
+    L4{"Layer 4 — Role rank<br/>requireRole"}
+    L4 -->|"owner 3 ≥ minimum"| ALLOW
+    L4 -->|"admin 2 ≥ minimum"| ALLOW
+    L4 -->|"member 1 < minimum"| D5["403 — needs higher role"]
+    L4 -->|"no minimum on route"| ALLOW

@@ -1,0 +1,45 @@
+%% 1. System architecture
+%% Source: project-documentation/01-system-flow.md
+
+graph TB
+    subgraph client["Browser"]
+        UI["Next.js 16 App Router<br/>React 19 · Tailwind 4"]
+        PUB["Public pages<br/>hosted forms · booking · invite accept"]
+    end
+
+    subgraph api["Backend — Bun + Hono"]
+        MW["Middleware chain<br/>requestId · security · CORS · auth · tenant"]
+        MOD["32 API modules<br/>/api/v1/*"]
+        WORK["Runtime worker<br/>interval poll"]
+        LIBS["Runtime libraries<br/>automation · sequences · whatsapp · email · flows"]
+    end
+
+    subgraph data["Data"]
+        PG[("PostgreSQL<br/>Drizzle ORM · ~100 tables")]
+        STORE["Supabase Storage<br/>documents · media"]
+    end
+
+    subgraph ext["External services"]
+        SB["Supabase Auth<br/>identity · MFA · OAuth"]
+        META["Meta WhatsApp<br/>Cloud API"]
+        GM["Gmail OAuth"]
+        MAIL["Resend / SMTP"]
+        SOC["Social platforms"]
+    end
+
+    UI -->|"JSON over HTTPS<br/>Bearer token or cookie<br/>x-company-id · x-store-id"| MW
+    PUB -->|"unauthenticated<br/>/api/v1/public/*"| MW
+    MW --> MOD
+    MOD --> LIBS
+    WORK --> LIBS
+    LIBS --> PG
+    MOD --> PG
+    MOD --> STORE
+    MOD <-->|"verify token · MFA"| SB
+    UI <-->|"sign in · verify email"| SB
+    LIBS -->|"send messages · sync templates"| META
+    META -->|"webhooks: inbound + status"| PUB
+    LIBS -->|"send email"| GM
+    LIBS -->|"send email"| MAIL
+    MAIL -->|"delivery webhooks"| PUB
+    LIBS <--> SOC

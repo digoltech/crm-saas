@@ -1,0 +1,32 @@
+%% 5. Member with a custom role
+%% Source: project-documentation/04-role-flows.md
+
+flowchart TD
+    A["Login"] --> B["requireTenant resolves<br/>customRoleId + customRoleModules"]
+    B --> C["Sidebar filtered by module list<br/>minRole skipped for module items"]
+
+    C --> V1["Visible: Dashboard<br/>no moduleKey, minRole member"]
+    C --> V2["Visible: Contacts"]
+    C --> V3["Visible: Tasks"]
+    C --> V4["Visible: WhatsApp Inbox<br/>minRole admin, shown anyway"]
+    C --> V5["Visible: WhatsApp Contacts"]
+    C --> V6["Visible: Notifications"]
+    C --> H1["Hidden: Leads · Deals · Files<br/>Meetings · everything else"]
+
+    V2 --> A1["full CRUD on contacts"]
+    V3 --> A2["full CRUD on tasks and follow-ups"]
+    V6 --> A3["read, mark read, delete notifications"]
+
+    V4 --> A4["read conversations and messages"]
+    V4 --> A5["add internal notes"]
+    V4 --> A6["mark read, typing indicator"]
+    V4 --> R1["refused: send text / template /<br/>media / interactive — role ≥ admin"]
+    V5 --> A7["read and export contacts"]
+    V5 --> R2["refused: create, bulk import, tag"]
+
+    B --> R3["403 on any other module:<br/>'Your custom role does not allow<br/>access to leads'"]
+
+    style R1 fill:#fff3f3,stroke:#c66
+    style R2 fill:#fff3f3,stroke:#c66
+    style R3 fill:#fff3f3,stroke:#c66
+    style H1 fill:#fff8e6,stroke:#c90

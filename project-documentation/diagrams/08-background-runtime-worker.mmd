@@ -1,0 +1,31 @@
+%% 8. Background runtime worker
+%% Source: project-documentation/01-system-flow.md
+
+flowchart TD
+    START["API process starts<br/>backend/src/index.ts"] --> MIG["run migrations"]
+    MIG --> SERVE["Bun.serve"]
+    SERVE --> ENABLED{"RUNTIME_WORKER_ENABLED?"}
+    ENABLED -->|no| IDLEOFF["worker off —<br/>queues accumulate"]
+    ENABLED -->|yes| TIMER["setInterval<br/>RUNTIME_POLL_INTERVAL_MS"]
+
+    TIMER --> TICK{"workerBusy?"}
+    TICK -->|yes| SKIP["skip this tick"]
+    SKIP --> TIMER
+    TICK -->|no| LOCK["workerBusy = true"]
+
+    LOCK --> J1["1 · claim due automation runs<br/>→ process each run"]
+    J1 --> J2["2 · queued email messages"]
+    J2 --> J3["3 · email campaign queue"]
+    J3 --> J4["4 · WhatsApp webhook events<br/>→ whatsapp.replied trigger<br/>→ lead scoring event"]
+    J4 --> J5["5 · WhatsApp outbox → Meta"]
+    J5 --> J6["6 · WhatsApp campaign queue"]
+    J6 --> J7["7 · scheduled WhatsApp campaigns"]
+    J7 --> J8["8 · due sequence runs"]
+    J8 --> J9["9 · lead inactivity triggers"]
+    J9 --> J10["10 · expire conversation states"]
+    J10 --> UNLOCK["workerBusy = false"]
+    UNLOCK --> TIMER
+
+    J1 -.->|error| CATCH["log error"]
+    J5 -.->|error| CATCH
+    CATCH --> UNLOCK

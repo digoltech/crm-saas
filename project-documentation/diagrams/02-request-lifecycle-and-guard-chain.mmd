@@ -1,0 +1,39 @@
+%% 2. Request lifecycle and guard chain
+%% Source: project-documentation/01-system-flow.md
+
+flowchart TD
+    REQ["Incoming request"] --> RID["requestId"]
+    RID --> LOG["HTTP logger"]
+    LOG --> IP["resolveClientIp"]
+    IP --> SUM["requestSummary"]
+    SUM --> SEC["security headers"]
+    SEC --> CMP["compress"]
+    CMP --> CORS{"CORS<br/>origin = FRONTEND_URL?"}
+    CORS -->|no| X1["blocked"]
+    CORS -->|yes| PUBQ{"public route?"}
+
+    PUBQ -->|"yes — /api/v1/public/*,<br/>login, register, invite lookup"| RL
+    PUBQ -->|no| AUTH{"requireAuth<br/>token valid?<br/>session active?"}
+
+    AUTH -->|no| X2["401 Unauthorized"]
+    AUTH -->|yes| SA["set user<br/>+ isSuperAdmin flag"]
+    SA --> SAQ{"super-admin route?"}
+    SAQ -->|"yes & not super admin"| X3["403 Forbidden"]
+    SAQ -->|no| TEN{"requireTenant<br/>active membership for<br/>x-company-id?"}
+
+    TEN -->|no| X4["403 + isolation<br/>violation recorded"]
+    TEN -->|yes| BR{"branch<br/>x-store-id valid<br/>for company?"}
+    BR -->|no| X4
+    BR -->|yes| TCTX["set tenant context<br/>companyId · role<br/>storeId · customRoleModules"]
+
+    TCTX --> MODQ{"requireModuleAccess<br/>role is owner/admin,<br/>or no custom role,<br/>or module in custom role?"}
+    MODQ -->|no| X5["403 — module not allowed"]
+    MODQ -->|yes| ROLEQ{"requireRole<br/>role rank >= minimum?<br/>owner 3 · admin 2 · member 1"}
+    ROLEQ -->|no| X6["403 — needs higher role"]
+    ROLEQ -->|yes| RL["rate limit<br/>+ body size limit"]
+
+    RL -->|exceeded| X7["429 Too Many Requests"]
+    RL --> VAL{"Zod validation"}
+    VAL -->|invalid| X8["400 Bad Request"]
+    VAL -->|valid| CTRL["Controller<br/>tenant-scoped queries"]
+    CTRL --> RES["JSON response"]

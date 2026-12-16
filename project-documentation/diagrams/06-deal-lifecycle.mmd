@@ -1,0 +1,35 @@
+%% 6. Deal lifecycle
+%% Source: project-documentation/01-system-flow.md
+
+stateDiagram-v2
+    [*] --> Open: created manually, or converted<br/>from a lead or a contact
+
+    state Open {
+        [*] --> Stage1
+        Stage1: pipeline stage 1
+        Stage1 --> Stage2: advance
+        Stage2: pipeline stage 2
+        Stage2 --> StageN: advance
+        StageN: pipeline stage N
+        StageN --> Stage2: move back
+        Stage2 --> Stage1: move back
+        note right of Stage1
+            Stages are company-defined in
+            company_settings.pipelines.
+            Moved on the board or in bulk
+            via POST /deals/bulk-update.
+        end note
+    }
+
+    Open --> Won: marked won
+    Open --> Lost: marked lost with reason
+    Won --> Open: re-opened
+    Lost --> Open: re-opened
+
+    Open --> ConvertedLead: POST /deals/:id/convert-to-lead
+    Open --> SoftDeleted: DELETE /deals/:id
+    Lost --> SoftDeleted
+    SoftDeleted --> Open: restored
+    SoftDeleted --> [*]: permanently deleted
+
+    Won --> [*]

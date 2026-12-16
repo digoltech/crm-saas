@@ -1,0 +1,49 @@
+%% 8. Cross-role — one lead, every role
+%% Source: project-documentation/04-role-flows.md
+
+sequenceDiagram
+    autonumber
+    actor PUB as Public visitor
+    participant SYS as System / worker
+    actor MEM as Member
+    actor ADM as Admin
+    actor PTR as Partner User
+    actor OWN as Owner
+    actor SA as Super Admin
+
+    PUB->>SYS: Submits the hosted form
+    SYS->>SYS: form_responses → create lead
+    SYS->>SYS: scoring event "form.submitted" +18
+    SYS->>SYS: routing rule picks an owner
+    SYS->>SYS: assignment audit + notification
+    SYS-->>MEM: notification "new lead assigned"
+
+    MEM->>SYS: Opens the lead, adds a timeline note
+    MEM->>SYS: Status new → qualified
+    SYS->>SYS: scoring event +15 → priority band rises
+    SYS->>SYS: trigger lead.priority_changed
+
+    SYS-->>ADM: automation run queued
+    ADM->>SYS: Reviews the automation run log
+    ADM->>SYS: Enrolls the lead in a sequence
+    SYS->>PUB: Sequence step 1 — email sent
+    PUB->>SYS: Opens, then clicks
+    SYS->>SYS: scoring +4, +8 → lead.became_hot
+
+    PUB->>SYS: Replies on WhatsApp
+    SYS->>SYS: webhook queued → ingested
+    SYS->>SYS: scoring "whatsapp.replied" +25
+    SYS-->>ADM: conversation in the WhatsApp Inbox
+    ADM->>PUB: Replies inside the 24h session window
+
+    ADM->>SYS: Assigns the lead to a partner company
+    SYS-->>PTR: lead appears on the partner dashboard
+    PTR->>SYS: Works the lead, converts it to a deal
+    PTR->>SYS: Moves the deal through pipeline stages
+    PTR->>SYS: Marks it won
+
+    SYS->>SYS: deal_activities + forecast updated
+    OWN->>SYS: Reviews report, forecast and partner performance
+    OWN->>SYS: Checks seat usage against the plan
+    OWN-->>SA: Requests a plan upgrade
+    SA->>SYS: PATCH /companies/:id/plan

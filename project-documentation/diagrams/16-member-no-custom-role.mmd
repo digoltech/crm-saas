@@ -1,0 +1,40 @@
+%% 4. Member — no custom role
+%% Source: project-documentation/04-role-flows.md
+
+flowchart TD
+    A["Login → /dashboard"] --> B["Dashboard<br/>my tasks today · my leads · overdue"]
+
+    B --> C["Leads"]
+    C --> C1["list / Kanban board"]
+    C1 --> C2["open a lead"]
+    C2 --> C3["add timeline note"]
+    C2 --> C4["update status<br/>new → qualified → proposal"]
+    C2 --> C5["convert to deal"]
+    C2 --> C6["see score and priority<br/>read-only"]
+
+    C5 --> D["Deals"]
+    D --> D1["pipeline board<br/>move stage"]
+    D1 --> D2["mark won / lost with reason"]
+
+    B --> E["Tasks"]
+    E --> E1["create · assign · complete"]
+    E1 --> E2["follow-ups · reminders · calendar"]
+
+    B --> F["Contacts"]
+    F --> F1["profile with lead, deal,<br/>task and campaign history"]
+
+    B --> G["Meetings"]
+    G --> G1["schedule a meeting"]
+    G1 --> G2["share a booking link"]
+
+    B --> H["Files"]
+    H --> H1["upload · attach to lead/deal/contact"]
+
+    B --> I["Invite"]
+    I --> I1["send an external invite"]
+
+    C6 -.-> W["Read-only or refused:<br/>automation · chatbot flows<br/>scoring and routing rules<br/>sequence creation<br/>social writes<br/>all WhatsApp writes<br/>referral links"]
+    style W fill:#fff3f3,stroke:#c66
+
+    B -.-> X["Not in the sidebar:<br/>Team · Settings · Partners<br/>Notifications · Social<br/>Campaigns · Templates · Outreach<br/>Forms · Report · Stats<br/>WhatsApp CRM"]
+    style X fill:#fff8e6,stroke:#c90

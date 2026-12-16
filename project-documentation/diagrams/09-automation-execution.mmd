@@ -1,0 +1,47 @@
+%% 9. Automation execution
+%% Source: project-documentation/01-system-flow.md
+
+flowchart TD
+    subgraph fire["Trigger"]
+        SRC1["lead score / priority / hot / inactive"]
+        SRC2["whatsapp.replied"]
+        SRC3["CRM record change"]
+    end
+
+    SRC1 --> TE[("automation_trigger_events<br/>deduplicated by eventKey")]
+    SRC2 --> TE
+    SRC3 --> TE
+
+    TE --> MATCH{"active automation<br/>with this triggerType<br/>and matching triggerConfig?"}
+    MATCH -->|no| DROP["no run"]
+    MATCH -->|yes| ENQ["automation_runs<br/>status = queued"]
+
+    ENQ --> CLAIM["worker: claimDueAutomationRuns<br/>status = running"]
+    CLAIM --> STEP{"next action"}
+
+    STEP --> COND{"action.condition<br/>satisfied?"}
+    COND -->|no| SKIPSTEP["step skipped"] --> STEP
+
+    COND -->|yes| TYPE{"action.type"}
+    TYPE -->|condition.branch| BR["jump to onTrue /<br/>onFalse action index"] --> STEP
+    TYPE -->|delay| DL["step status = scheduled<br/>run_at set"] --> WAIT["picked up on a later tick"] --> STEP
+    TYPE -->|task.create| A1["create task<br/>or simulate in test mode"]
+    TYPE -->|lead.update| A2["update lead fields / status / score"]
+    TYPE -->|lead.tag| A3["add or remove tags"]
+    TYPE -->|deal.stage| A4["move deal stage"]
+    TYPE -->|email.send| A5["queue email → email runtime"]
+    TYPE -->|whatsapp.send| A6["queue message → WhatsApp outbox"]
+    TYPE -->|unknown| ERR["400 unsupported action type"]
+
+    A1 --> REC
+    A2 --> REC
+    A3 --> REC
+    A4 --> REC
+    A5 --> REC
+    A6 --> REC
+    REC["automation_run_steps<br/>status · output · error"] --> MORE{"more actions?"}
+    MORE -->|yes| STEP
+    MORE -->|no| DONE["run status = completed"]
+    ERR --> FAIL["run status = failed"]
+
+    CANCEL["admin: POST /automation/runs/:id/cancel"] -.-> CANCELED["status = canceled"]
