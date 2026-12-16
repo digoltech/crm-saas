@@ -1,0 +1,60 @@
+%% 10. WhatsApp message flow
+%% Source: project-documentation/01-system-flow.md
+
+flowchart TB
+    subgraph in["Inbound"]
+        META1["Meta Cloud API"] -->|"POST /public/whatsapp/webhook/:webhookKey"| VER{"verify signature<br/>+ replay guard"}
+        VER -->|fail| REJ["rejected"]
+        VER -->|ok| QUEUE[("whatsapp_webhook_events<br/>status = queued")]
+        QUEUE --> ACK["200 to Meta immediately"]
+        QUEUE --> DRAIN["worker:<br/>processQueuedWhatsappWebhookEvents"]
+        DRAIN --> KIND{"event kind"}
+        KIND -->|message| UPSERT["upsert whatsapp_contact_profiles<br/>+ social_conversations<br/>+ social_messages"]
+        KIND -->|status| STAT["whatsapp_message_events<br/>accepted → sent → delivered → read / failed"]
+        STAT --> COST["whatsapp_message_costs<br/>priced from rate card"]
+
+        UPSERT --> SESS["whatsapp_sessions<br/>open / refresh 24h window"]
+        UPSERT --> DECIDE{"what answers this?"}
+        DECIDE -->|"flow running"| RESUME["resume chatbot flow execution"]
+        DECIDE -->|"keyword match"| KW["whatsapp_keyword_triggers<br/>→ start flow"]
+        DECIDE -->|"rule match"| RULE["whatsapp_automation_rules"]
+        DECIDE -->|"none"| HUMAN["stays in inbox for a human"]
+        UPSERT --> SCORE["lead scoring event<br/>whatsapp.replied"]
+        UPSERT --> TRIG[("automation_trigger_events")]
+    end
+
+    subgraph out["Outbound"]
+        SRC1["Inbox reply<br/>text · media · template · interactive"]
+        SRC2["Campaign contact"]
+        SRC3["Automation whatsapp.send"]
+        SRC4["Chatbot flow node response"]
+        SRC1 --> WINDOW
+        SRC2 --> WINDOW
+        SRC3 --> WINDOW
+        SRC4 --> WINDOW
+        WINDOW{"inside 24h session?"}
+        WINDOW -->|yes| FREE["free-form message allowed"]
+        WINDOW -->|no| TPL["approved template required"]
+        FREE --> OUTBOX
+        TPL --> TPLCHK{"template approved<br/>by Meta?"}
+        TPLCHK -->|no| BLOCK["status = blocked"]
+        TPLCHK -->|yes| OUTBOX
+        OUTBOX[("whatsapp_outbox<br/>queued → sending → sent<br/>retrying → failed")]
+        OUTBOX --> SEND["worker:<br/>processQueuedWhatsappOutbox"]
+        SEND --> META2["Meta Cloud API"]
+    end
+
+    RESUME --> SRC4
+    KW --> SRC4
+    RULE --> SRC3
+    META2 -.->|"status callbacks"| META1
+
+    subgraph cfg["Per-company configuration"]
+        WS["whatsapp_workspaces<br/>WABA id · phone id · webhook key"]
+        PM["whatsapp_phone_mappings"]
+        WT["whatsapp_templates<br/>synced from Meta"]
+        RC["whatsapp_pricing_rate_cards"]
+    end
+    WS -.-> META2
+    WT -.-> TPLCHK
+    RC -.-> COST

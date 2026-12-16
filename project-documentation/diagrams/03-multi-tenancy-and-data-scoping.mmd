@@ -1,0 +1,26 @@
+%% 3. Multi-tenancy and data scoping
+%% Source: project-documentation/01-system-flow.md
+
+graph TD
+    U["auth user<br/>Supabase identity"] --> P["profiles<br/>name · phone"]
+    U --> M1["company_memberships<br/>role · status · store_id · custom_role_id"]
+
+    M1 --> C1["Company A"]
+    M1 --> C2["Company B"]
+
+    C1 --> PLAN["company_plans<br/>plan · status · seat limit · trial ends"]
+    C1 --> SET["company_settings<br/>pipelines · lead sources · tags<br/>custom fields · notification rules<br/>integrations"]
+    C1 --> ST["stores — branches<br/>Main Branch, …"]
+    C1 --> CR["company_custom_roles<br/>name + allowed module keys"]
+    C1 --> DATA["Business data<br/>leads · deals · customers · tasks<br/>meetings · campaigns · documents<br/>forms · conversations · automations"]
+
+    CR -.->|"assigned to"| M1
+    ST -.->|"pins"| M1
+
+    REQ["API request"] --> H1["x-company-id<br/>→ which membership"]
+    REQ --> H2["x-store-id<br/>→ which branch"]
+    H1 --> GATE{"active membership?"}
+    GATE -->|no| AUD["security_audit_logs<br/>tenant isolation violation"]
+    GATE -->|yes| SCOPE["every query filtered by<br/>company_id AND deleted_at IS NULL"]
+    H2 --> SCOPE
+    SCOPE --> DATA

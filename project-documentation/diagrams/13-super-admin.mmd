@@ -1,0 +1,19 @@
+%% 1. Super Admin
+%% Source: project-documentation/04-role-flows.md
+
+flowchart TD
+    A["Login"] --> B["requireAuth<br/>resolves isSuperAdmin<br/>from super_admins"]
+    B --> C{"active super admin?"}
+    C -->|no| D["ordinary company experience"]
+    C -->|yes| E["Super Admin nav item appears"]
+    E --> F["/dashboard/super-admin"]
+    F --> G["GET /admin/summary<br/>companies · active plans · super admins"]
+    F --> H["GET /admin/companies<br/>cross-tenant inventory"]
+    H --> I{"plan needs changing?"}
+    I -->|yes| J["PATCH /companies/:id/plan<br/>code · status · interval<br/>seats · price"]
+    I -->|no| H
+    J --> H
+
+    F -.->|"blocked"| K["Tenant CRM data<br/>still needs an active membership<br/>in that company"]
+
+    style K fill:#fff3f3,stroke:#c66

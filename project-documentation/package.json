@@ -1,0 +1,17 @@
+{
+  "name": "crm-saas-project-documentation",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Build tooling for the crm-saas functional documentation: Markdown -> single HTML -> PDF.",
+  "type": "module",
+  "scripts": {
+    "docs": "node tools/build-docs.mjs",
+    "docs:html": "node tools/build-docs.mjs --html-only",
+    "docs:diagrams": "node tools/build-docs.mjs --diagrams-only"
+  },
+  "devDependencies": {
+    "marked": "^15.0.7",
+    "mermaid": "^11.4.1",
+    "puppeteer-core": "^24.1.1"
+  }
+}

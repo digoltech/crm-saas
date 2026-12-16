@@ -1,0 +1,54 @@
+%% 4. Signup, onboarding and workspace bootstrap
+%% Source: project-documentation/01-system-flow.md
+
+sequenceDiagram
+    autonumber
+    actor V as Visitor
+    participant FE as Next.js app
+    participant SB as Supabase Auth
+    participant API as Hono API
+    participant DB as PostgreSQL
+
+    rect rgb(238, 245, 255)
+    note over V,DB: A — Self-serve signup becomes Owner
+    V->>FE: /auth/register
+    FE->>API: POST /auth/register
+    API->>SB: create user
+    SB-->>V: verification email
+    V->>SB: verify
+    V->>FE: /auth/login
+    FE->>API: POST /auth/login
+    API->>DB: create auth_session + refresh token
+    API-->>FE: access token + refresh token
+    FE->>API: GET /auth/me
+    API-->>FE: needsOnboarding = true
+    FE->>V: redirect /company-onboarding?step=1
+    V->>FE: company, address, timezone, currency, branch
+    FE->>API: POST /auth/onboarding
+    API->>DB: profile + company + company_plans starter/trial/5 seats + stores Main Branch + company_settings + membership role=owner
+    API-->>FE: workspace ready
+    FE->>V: /dashboard
+    end
+
+    rect rgb(240, 250, 240)
+    note over V,DB: B — Invited teammate becomes Admin or Member
+    V->>FE: /auth/register?invite=TOKEN
+    FE->>API: GET /auth/invite/:token
+    API-->>FE: company name, role, email
+    V->>SB: sign up or sign in
+    FE->>API: POST /auth/accept-invite
+    API->>DB: membership with invited role + custom role, invite -> accepted
+    FE->>V: /dashboard
+    end
+
+    rect rgb(255, 247, 235)
+    note over V,DB: C — External invite becomes Partner User
+    V->>FE: /register?externalInvite=TOKEN
+    FE->>API: GET /companies/external-invite/:token
+    V->>SB: sign up or sign in
+    FE->>API: any authenticated request
+    API->>DB: ensurePartnerMembershipAssignmentsForUser
+    API->>DB: ensure Partner custom role with partner modules
+    API->>DB: membership role=member bound to Partner role
+    FE->>V: /dashboard/company picker, then partner dashboard
+    end

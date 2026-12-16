@@ -1,0 +1,42 @@
+%% 2. Company Owner
+%% Source: project-documentation/04-role-flows.md
+
+flowchart TD
+    subgraph setup["First session — set the workspace up"]
+        A1["Register + verify email"] --> A2["/company-onboarding"]
+        A2 --> A3["company · address · timezone<br/>currency · first branch"]
+        A3 --> A4["POST /auth/onboarding"]
+        A4 --> A5["company + starter plan<br/>+ Main Branch + owner membership<br/>+ default settings"]
+    end
+
+    A5 --> B["/dashboard"]
+
+    subgraph config["Configure — owner territory"]
+        C1["Settings → pipelines and stages"]
+        C2["Settings → lead sources"]
+        C3["Settings → custom fields and tags"]
+        C4["Settings → notification rules"]
+        C5["Company → branches, business hours, branding"]
+        C6["Team → custom roles, then invite people"]
+        C7["Integrations → email, WhatsApp, LinkedIn, webhooks"]
+    end
+
+    B --> C1 --> C2 --> C3 --> C4
+    B --> C5
+    B --> C6
+    B --> C7
+
+    subgraph run["Run the business"]
+        D1["Review dashboard + report"]
+        D2["Watch pipeline and forecast"]
+        D3["Approve automations and campaigns"]
+        D4["Manage partners and their performance"]
+        D5["Check plan, seats and trial status"]
+    end
+
+    C4 --> D1 --> D2 --> D3
+    C6 --> D4
+    C5 --> D5
+
+    D5 -.->|"needs a plan change"| E["Super admin only —<br/>PATCH /companies/:id/plan"]
+    style E fill:#fff3f3,stroke:#c66

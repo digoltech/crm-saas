@@ -1,0 +1,35 @@
+%% 7. Public visitor — no account
+%% Source: project-documentation/04-role-flows.md
+
+flowchart TD
+    V(["Public visitor"])
+
+    V --> F["/forms/:slug<br/>hosted form"]
+    F --> F1["POST /public/forms/:slug/submit<br/>rate-limited, CAPTCHA aware"]
+    F1 --> F2["form_responses<br/>+ source URL, referer, UA, hashed IP"]
+    F2 --> LEAD
+
+    V --> M["/meeting/:type/:host<br/>booking page"]
+    M --> M1["GET …/slots<br/>availability minus breaks<br/>minus existing meetings"]
+    M1 --> M2["POST …/book"]
+    M2 --> M3["meeting + attendees<br/>+ confirmation email"]
+    M3 --> M4["/meeting/bookings/:token<br/>view or reschedule"]
+    M3 --> LEAD
+
+    V --> W["Sends a WhatsApp message"]
+    W --> W1["Meta → POST /public/whatsapp/webhook/:key"]
+    W1 --> W2["signature verify + replay guard<br/>→ queued, 200 returned"]
+    W2 --> LEAD
+
+    V --> E["Opens or clicks a tracked email"]
+    E --> E1["GET /public/email/open/:token — pixel"]
+    E --> E2["GET /public/email/click/:token — redirect"]
+    E1 --> EV["email_tracking_events"]
+    E2 --> EV
+    EV --> LEAD
+
+    V --> I["Opens an invite link"]
+    I --> I1["GET /auth/invite/:token<br/>or /companies/external-invite/:token"]
+    I1 --> I2["sign up → membership<br/>becomes Member, Admin or Partner"]
+
+    LEAD[("Lead created or updated<br/>→ scored → routed → assigned<br/>→ notified → automation triggered")]

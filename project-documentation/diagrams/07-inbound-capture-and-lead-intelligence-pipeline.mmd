@@ -1,0 +1,56 @@
+%% 7. Inbound capture and lead intelligence pipeline
+%% Source: project-documentation/01-system-flow.md
+
+flowchart TD
+    subgraph capture["1 · Capture"]
+        F["Hosted form<br/>POST /public/forms/:slug/submit"]
+        W["WhatsApp inbound<br/>Meta webhook"]
+        S["Social conversation<br/>POST /social/capture"]
+        E["Outreach email reply<br/>POST /public/email/reply-webhook"]
+        MN["Manual entry<br/>or CSV import"]
+    end
+
+    F --> LEAD
+    W --> LEAD
+    S --> LEAD
+    E --> LEAD
+    MN --> LEAD
+
+    LEAD[("leads<br/>company-scoped record")]
+
+    subgraph score["2 · Score"]
+        EV["lead_score_events<br/>event type · channel · payload"]
+        RULES["lead_scoring_rules<br/>match conditions → weight"]
+        HIST["lead_score_history<br/>running score"]
+        PRI{"priority band<br/>changed?"}
+    end
+
+    LEAD --> EV --> RULES --> HIST --> PRI
+
+    PRI -->|"band crossed"| T1["trigger lead.priority_changed"]
+    PRI -->|"top band"| T2["trigger lead.became_hot"]
+    PRI -->|"no change"| ROUTE
+
+    subgraph routing["3 · Route"]
+        ROUTE["lead_routing_rules<br/>pick an owner"]
+        AUD["lead_assignment_audits<br/>who, when, why"]
+    end
+
+    ROUTE --> AUD
+
+    subgraph act["4 · Act"]
+        NOTIF["notifications<br/>type = lead"]
+        TRIG[("automation_trigger_events")]
+        TASK["follow-up task<br/>via automation action"]
+        SEQ["sequence enrollment"]
+    end
+
+    AUD --> NOTIF
+    AUD --> TRIG
+    T1 --> TRIG
+    T2 --> TRIG
+    TRIG --> WORKER["runtime worker<br/>see §8"]
+    WORKER --> TASK
+    WORKER --> SEQ
+
+    IDLE["no activity for N days<br/>queueLeadInactiveTriggers"] --> TRIG

@@ -1,0 +1,38 @@
+%% 5. Lead lifecycle
+%% Source: project-documentation/01-system-flow.md
+
+stateDiagram-v2
+    [*] --> New: created manually, CSV import,<br/>public form, WhatsApp, social,<br/>outreach reply, routing rule
+
+    New --> Qualified: qualified by owner
+    Qualified --> Proposal: proposal sent
+    Proposal --> Won: closed won
+    Proposal --> Lost: closed lost
+    Qualified --> Lost
+    New --> Lost: disqualified
+
+    New --> Qualified
+    Qualified --> New: re-opened
+    Proposal --> Qualified: stepped back
+    Lost --> New: revived
+
+    Won --> ConvertedDeal: POST /leads/:id/convert
+    Qualified --> ConvertedDeal
+    Proposal --> ConvertedDeal
+
+    state ConvertedDeal {
+        [*] --> DealCreated
+        DealCreated: deal + contact created,<br/>activity written to lead timeline
+    }
+
+    New --> SoftDeleted: DELETE /leads/:id
+    Qualified --> SoftDeleted
+    Lost --> SoftDeleted
+    SoftDeleted --> New: POST /leads/:id/restore
+    SoftDeleted --> [*]: DELETE /leads/:id/permanent
+
+    note right of New
+        Score and priority recalculated
+        on every scoring event.
+        Inactivity queues lead.inactive.
+    end note

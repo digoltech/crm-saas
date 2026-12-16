@@ -1,0 +1,45 @@
+%% 6. Partner User
+%% Source: project-documentation/04-role-flows.md
+
+flowchart TD
+    subgraph host["Host company side"]
+        H1["Partners → create partner company<br/>status active, access level"]
+        H2["Partners → create partner user"]
+        H3["Send external invite<br/>email · WhatsApp · link"]
+    end
+
+    H1 --> H2 --> H3
+
+    subgraph join["Partner joins"]
+        J1["Open invite link<br/>GET /companies/external-invite/:token"]
+        J2["Sign up or sign in"]
+        J3["First authenticated request"]
+        J4["ensurePartnerMembershipAssignmentsForUser<br/>· find partner_users rows<br/>· ensure 'Partner' custom role<br/>· attach member membership"]
+    end
+
+    H3 --> J1 --> J2 --> J3 --> J4
+
+    J4 --> K{"memberships in more<br/>than one company?"}
+    K -->|yes| L["/dashboard/company<br/>company picker"]
+    K -->|no| M["/dashboard"]
+    L -->|"pick one, remembered<br/>and sent as x-company-id"| M
+
+    subgraph work["Partner workspace"]
+        W1["Partner dashboard<br/>GET /partners/me/dashboard"]
+        W2["Assigned leads — work and convert"]
+        W3["Assigned deals — move stages"]
+        W4["Contacts · Tasks · Meetings · Files"]
+        W5["Forms · Templates · Campaigns · Outreach<br/>visible, admin writes refused"]
+        W6["WhatsApp Inbox and Contacts<br/>read + notes; sending refused"]
+        W7["Report and Stats — own scope"]
+    end
+
+    M --> W1 --> W2 --> W3 --> W4
+    M --> W5
+    M --> W6
+    M --> W7
+
+    M --> X["Leave this company<br/>DELETE /partners/me/companies/:companyId"]
+
+    J4 -.-> BLOCK["No access: teams · settings · social<br/>automation · partners · notifications<br/>WhatsApp integrations / campaigns /<br/>templates / flow-builder / analytics / settings"]
+    style BLOCK fill:#fff3f3,stroke:#c66

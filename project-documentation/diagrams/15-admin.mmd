@@ -1,0 +1,45 @@
+%% 3. Admin
+%% Source: project-documentation/04-role-flows.md
+
+flowchart LR
+    subgraph morning["Start of day"]
+        M1["Dashboard<br/>today's tasks · overdue · new leads"]
+        M2["Notifications inbox"]
+        M3["WhatsApp Inbox<br/>unanswered conversations"]
+    end
+
+    subgraph triage["Triage"]
+        T1["Leads board<br/>new → qualified"]
+        T2["Assign owners<br/>or let routing rules decide"]
+        T3["Convert qualified → deal"]
+        T4["Create follow-up tasks"]
+    end
+
+    subgraph build["Build and tune"]
+        B1["Automation<br/>create · test-run · check run logs"]
+        B2["Chatbot Flows<br/>edit · validate · publish version"]
+        B3["Lead scoring rules<br/>+ routing rules"]
+        B4["Sequences<br/>create · enroll"]
+    end
+
+    subgraph outbound["Outbound"]
+        O1["Templates<br/>create · submit to Meta · refresh status"]
+        O2["Campaigns<br/>audience · test email · launch"]
+        O3["WhatsApp Campaigns<br/>audience segment · start · pause"]
+        O4["Outreach agent<br/>run now · review replies"]
+    end
+
+    subgraph close["End of day"]
+        E1["Report + Stats<br/>funnel · forecast · owner performance"]
+        E2["WhatsApp Analytics<br/>delivery · reads · cost"]
+        E3["Team<br/>invites · roles · seat usage"]
+    end
+
+    M1 --> T1
+    M2 --> T1
+    M3 --> T2
+    T1 --> T2 --> T3 --> T4
+    T4 --> B1
+    B1 --> B2 --> B3 --> B4
+    B4 --> O1 --> O2 --> O3 --> O4
+    O4 --> E1 --> E2 --> E3
